@@ -25,7 +25,7 @@ Sign-in for terminal clients such as the herdr TaskBoard panel: the terminal sho
 
 - A device code lasts 10 minutes and yields tokens once; only its SHA-256 is stored.
 - User codes: 8 letters from `BCDFGHJKLMNPQRSTVWXZ` (no vowels, no 0/O/1/I).
-- A user gets 5 wrong user codes per 10 minutes (then 429); one IP may hold 20 pending requests.
+- A user gets 5 wrong user codes per 10 minutes (then 429). One IP may hold 20 pending requests and the whole system 1000; requests expired for over an hour are deleted.
 - Device refresh tokens (`thd_…`) are opaque and stored hashed in `active_sessions`, labelled `TaskHub device: <clientName>`. They appear in `GET /api/auth/sessions` and are revoked with `DELETE /api/auth/sessions/:id`.
 - Device sessions are independent of the browser login: signing in on a device does not sign the browser out, and `/api/auth/refresh` (browser) does not accept device tokens nor vice versa.
 - The per-user session limit (`max_sessions_per_user`, default 5) counts device sessions too: the oldest sessions are revoked when exceeded.

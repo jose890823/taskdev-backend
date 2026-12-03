@@ -37,6 +37,13 @@ export const MAX_USER_CODE_FAILURES = 5;
 export const USER_CODE_FAILURE_WINDOW_MS = 10 * 60 * 1000;
 /** Pending requests one IP may hold at once. */
 export const MAX_PENDING_CODES_PER_IP = 20;
+/**
+ * Pending requests overall. req.ip trusts one proxy hop, so a client that can
+ * spoof X-Forwarded-For bypasses the per-IP cap; this one still bounds the table.
+ */
+export const MAX_PENDING_CODES_TOTAL = 1000;
+/** Requests expired longer than this are deleted on the next code request. */
+export const EXPIRED_RETENTION_MS = 60 * 60 * 1000;
 export const DEVICE_SESSION_LABEL_PREFIX = 'TaskHub device: ';
 
 export interface DeviceCodeResponse {
@@ -104,20 +111,28 @@ export class DeviceAuthService {
     userAgent: string | null,
   ): Promise<DeviceCodeResponse> {
     const now = new Date();
-    // Old requests are useless after a day; keep the table small.
+    // Expired requests are useless; keep the table small.
     await this.deviceRepository.delete({
-      expiresAt: LessThan(new Date(now.getTime() - 24 * 60 * 60 * 1000)),
+      expiresAt: LessThan(new Date(now.getTime() - EXPIRED_RETENTION_MS)),
     });
 
-    const pendingFromIp = await this.deviceRepository
+    const { total, fromIp } = (await this.deviceRepository
       .createQueryBuilder('d')
-      .where('d.requestIp = :ip', { ip })
-      .andWhere('d.status = :status', {
+      .select('COUNT(*)::int', 'total')
+      .addSelect('(COUNT(*) FILTER (WHERE d.requestIp = :ip))::int', 'fromIp')
+      .where('d.status = :status', {
         status: DeviceAuthorizationStatus.PENDING,
       })
       .andWhere('d.expiresAt > :now', { now })
-      .getCount();
-    if (pendingFromIp >= MAX_PENDING_CODES_PER_IP) {
+      .setParameter('ip', ip)
+      .getRawOne<{ total: number; fromIp: number }>()) ?? {
+      total: 0,
+      fromIp: 0,
+    };
+    if (
+      fromIp >= MAX_PENDING_CODES_PER_IP ||
+      total >= MAX_PENDING_CODES_TOTAL
+    ) {
       throw new HttpException(
         {
           code: 'TOO_MANY_REQUESTS',
@@ -295,6 +310,7 @@ export class DeviceAuthService {
       this.recordUserCodeFailure(user.id);
       throw new NotFoundException('Codigo no valido o vencido');
     }
+    this.userCodeFailures.delete(user.id);
     return request;
   }
 
@@ -320,9 +336,14 @@ export class DeviceAuthService {
     ]);
   }
 
+  /** Failures inside the window; drops stale entries so the map stays small. */
   private recentFailures(userId: string): number[] {
     const since = Date.now() - USER_CODE_FAILURE_WINDOW_MS;
-    return (this.userCodeFailures.get(userId) ?? []).filter((t) => t > since);
+    const recent = (this.userCodeFailures.get(userId) ?? []).filter(
+      (t) => t > since,
+    );
+    if (recent.length === 0) this.userCodeFailures.delete(userId);
+    return recent;
   }
 
   private async saveWithUniqueUserCode(

@@ -447,6 +447,48 @@ describe('Device login (e2e)', () => {
   // ─── Abuse limits ────────────────────────────────────────────────
 
   describe('limits', () => {
+    it('caps pending codes globally (spoofed IPs cannot fill the table)', async () => {
+      await db().query(`DELETE FROM device_authorizations`);
+      await db().query(
+        `INSERT INTO device_authorizations ("deviceCodeHash", "userCode", "requestIp", "expiresAt")
+         SELECT md5(i::text) || md5((i + 1)::text), lpad(i::text, 8, 'B'), '10.9.' || (i % 250) || '.' || (i / 250), now() + interval '10 minutes'
+           FROM generate_series(1, 1000) AS i`,
+      );
+      const res = await request(server())
+        .post('/api/auth/device/code')
+        .send({})
+        .expect(429);
+      expect(res.body.error.code).toBe('TOO_MANY_REQUESTS');
+    });
+
+    it('removes requests that expired more than an hour ago', async () => {
+      await db().query(`DELETE FROM device_authorizations`);
+      await db().query(
+        `INSERT INTO device_authorizations ("deviceCodeHash", "userCode", "expiresAt")
+         VALUES (md5('old') || md5('old2'), 'BBBBBBBB', now() - interval '2 hours'),
+                (md5('recent') || md5('recent2'), 'CCCCCCCC', now() - interval '10 minutes')`,
+      );
+      await request(server())
+        .post('/api/auth/device/code')
+        .send({})
+        .expect(200);
+      const rows: { userCode: string }[] = await db().query(
+        `SELECT "userCode" FROM device_authorizations WHERE "userCode" IN ('BBBBBBBB', 'CCCCCCCC')`,
+      );
+      expect(rows.map((r) => r.userCode)).toEqual(['CCCCCCCC']);
+    });
+
+    it('rejects API keys and oversized codes on approval', async () => {
+      await authPost(app, '/api/auth/device/approve', 'thk_not_a_jwt')
+        .send({ userCode: 'BCDF-GHJK' })
+        .expect(401);
+      await approve('B'.repeat(21), bob).expect(400);
+      await request(server())
+        .post('/api/auth/device/token')
+        .send({ deviceCode: 'x'.repeat(201) })
+        .expect(400);
+    });
+
     it('caps pending codes per IP at 20', async () => {
       await db().query(`DELETE FROM device_authorizations`);
       for (let i = 0; i < 20; i++) {
