@@ -172,6 +172,26 @@ describe('Manager and QA roles (e2e)', () => {
       }
     });
 
+    it('sees organization tasks in the unfiltered task list, not foreign ones', async () => {
+      const foreignTask = (await createTask(personalProject, owner))!;
+      const res = await authGet(
+        app,
+        '/api/tasks?limit=100',
+        token(manager),
+      ).expect(200);
+      const ids = (res.body.data.data as { id: string }[]).map((t) => t.id);
+      expect(ids).toContain(devTask);
+      expect(ids).not.toContain(foreignTask);
+
+      // a plain organization member still sees none of them
+      const member = await authGet(
+        app,
+        '/api/tasks?limit=100',
+        token(orgMember),
+      ).expect(200);
+      expect(member.body.data.data).toEqual([]);
+    });
+
     it('is still an outsider for personal and foreign projects', async () => {
       for (const project of [personalProject, foreignProject]) {
         await authGet(app, `/api/projects/${project}`, token(manager)).expect(

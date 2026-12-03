@@ -24,6 +24,7 @@ import {
 import { Comment } from '../comments/entities/comment.entity';
 import { TaskCommentRead } from '../comments/entities/task-comment-read.entity';
 import { TaskAiUsageService } from './task-ai-usage.service';
+import { OrganizationRole } from '../organizations/entities/organization-member.entity';
 
 export interface TaskAssigneeRef {
   id: string;
@@ -151,8 +152,8 @@ export class TasksService {
       !isSuperAdmin
     ) {
       qb.andWhere(
-        '(t.createdById = :uid OR t.assignedToId = :uid OR t.id IN (SELECT ta."taskId" FROM task_assignees ta WHERE ta."userId" = :uid) OR t.projectId IN (SELECT pm."projectId" FROM project_members pm WHERE pm."userId" = :uid))',
-        { uid: currentUserId },
+        '(t.createdById = :uid OR t.assignedToId = :uid OR t.id IN (SELECT ta."taskId" FROM task_assignees ta WHERE ta."userId" = :uid) OR t.projectId IN (SELECT pm."projectId" FROM project_members pm WHERE pm."userId" = :uid) OR t.projectId IN (SELECT p.id FROM projects p JOIN organization_members om ON om."organizationId" = p."organizationId" WHERE om."userId" = :uid AND om.role = :managerRole))',
+        { uid: currentUserId, managerRole: OrganizationRole.MANAGER },
       );
     }
 
