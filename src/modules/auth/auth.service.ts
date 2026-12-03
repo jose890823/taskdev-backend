@@ -1116,6 +1116,14 @@ export class AuthService {
   }
 
   /**
+   * Access token for another sign-in flow (device login) with the same
+   * payload, secret and lifetime as a password login.
+   */
+  issueAccessToken(user: User): Promise<string> {
+    return this.generateAccessToken(user);
+  }
+
+  /**
    * Generar access token JWT
    */
   private async generateAccessToken(user: User): Promise<string> {
