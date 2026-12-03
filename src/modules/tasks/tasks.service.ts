@@ -610,9 +610,28 @@ export class TasksService {
 
   async remove(identifier: string): Promise<void> {
     const task = await this.findById(identifier);
-    // CW-41: Soft-delete direct subtasks before soft-deleting parent
-    await this.taskRepository.softDelete({ parentId: task.id });
-    await this.taskRepository.softDelete(task.id);
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+    try {
+      // Requirement links of the task and its direct subtasks go away with
+      // them, so no link points to a deleted task (RNF-R06).
+      await queryRunner.manager.query(
+        `DELETE FROM "task_requirements"
+          WHERE "taskId" = $1
+             OR "taskId" IN (SELECT "id" FROM "tasks" WHERE "parentId" = $1)`,
+        [task.id],
+      );
+      // CW-41: Soft-delete direct subtasks before soft-deleting parent
+      await queryRunner.manager.softDelete(Task, { parentId: task.id });
+      await queryRunner.manager.softDelete(Task, task.id);
+      await queryRunner.commitTransaction();
+    } catch (err) {
+      await queryRunner.rollbackTransaction();
+      throw err;
+    } finally {
+      await queryRunner.release();
+    }
   }
 
   async getSubtasks(identifier: string): Promise<any[]> {

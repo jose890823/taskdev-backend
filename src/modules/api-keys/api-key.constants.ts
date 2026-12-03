@@ -38,6 +38,10 @@ export const API_KEY_SCOPES = [
   'organizations:read',
   'invitations:read',
   'invitations:write',
+  'requirements:read',
+  'requirements:write',
+  'notes:read',
+  'notes:write',
 ] as const;
 
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];

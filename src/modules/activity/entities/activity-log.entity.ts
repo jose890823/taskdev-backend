@@ -19,6 +19,10 @@ export enum ActivityType {
   PROJECT_UPDATED = 'project_updated',
   INVITATION_SENT = 'invitation_sent',
   INVITATION_ACCEPTED = 'invitation_accepted',
+  REQUIREMENT_CREATED = 'requirement_created',
+  REQUIREMENT_COMPLETED = 'requirement_completed',
+  REQUIREMENT_TASK_LINKED = 'requirement_task_linked',
+  REQUIREMENT_TASK_UNLINKED = 'requirement_task_unlinked',
 }
 
 @Entity('activity_logs')

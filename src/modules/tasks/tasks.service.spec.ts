@@ -137,6 +137,8 @@ describe('TasksService', () => {
         .fn()
         .mockImplementation((_Entity, data) => Promise.resolve(data)),
       delete: jest.fn(),
+      query: jest.fn(),
+      softDelete: jest.fn(),
     },
   };
 
@@ -662,14 +664,49 @@ describe('TasksService', () => {
   // ── remove() ──
 
   describe('remove', () => {
-    it('debe hacer soft delete de una tarea', async () => {
+    it('debe hacer soft delete de la tarea y de sus subtareas directas', async () => {
       const task = mockTask();
       mockTaskRepository.findOne.mockResolvedValue(task);
-      mockTaskRepository.softDelete.mockResolvedValue({ affected: 1 });
+      mockQueryRunner.manager.softDelete.mockResolvedValue({ affected: 1 });
 
       await service.remove('task-1');
 
-      expect(mockTaskRepository.softDelete).toHaveBeenCalledWith('task-1');
+      expect(mockQueryRunner.manager.softDelete).toHaveBeenCalledWith(Task, {
+        parentId: 'task-1',
+      });
+      expect(mockQueryRunner.manager.softDelete).toHaveBeenCalledWith(
+        Task,
+        'task-1',
+      );
+      expect(mockQueryRunner.commitTransaction).toHaveBeenCalled();
+      expect(mockQueryRunner.release).toHaveBeenCalled();
+    });
+
+    it('debe quitar los vinculos con requisitos de la tarea y sus subtareas', async () => {
+      mockTaskRepository.findOne.mockResolvedValue(mockTask());
+
+      await service.remove('task-1');
+
+      const [sql, params] = mockQueryRunner.manager.query.mock.calls[0] as [
+        string,
+        string[],
+      ];
+      expect(sql).toContain('DELETE FROM "task_requirements"');
+      expect(sql).toContain('"parentId" = $1');
+      expect(params).toEqual(['task-1']);
+    });
+
+    it('debe revertir la transaccion si falla el soft delete', async () => {
+      mockTaskRepository.findOne.mockResolvedValue(mockTask());
+      mockQueryRunner.manager.softDelete.mockRejectedValueOnce(
+        new Error('db down'),
+      );
+
+      await expect(service.remove('task-1')).rejects.toThrow('db down');
+
+      expect(mockQueryRunner.rollbackTransaction).toHaveBeenCalled();
+      expect(mockQueryRunner.commitTransaction).not.toHaveBeenCalled();
+      expect(mockQueryRunner.release).toHaveBeenCalled();
     });
 
     it('debe lanzar NotFoundException si la tarea no existe', async () => {

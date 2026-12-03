@@ -36,6 +36,7 @@ import { TaskStatusesModule } from './modules/task-statuses/task-statuses.module
 import { TasksModule } from './modules/tasks/tasks.module';
 import { CommentsModule } from './modules/comments/comments.module';
 import { ActivityModule } from './modules/activity/activity.module';
+import { RequirementsModule } from './modules/requirements/requirements.module';
 import { SearchModule } from './modules/search/search.module';
 
 // Importacion condicional de modulos opcionales
@@ -89,6 +90,7 @@ if (
     TasksModule,
     CommentsModule,
     ActivityModule,
+    RequirementsModule,
     SearchModule,
     // Modulos opcionales
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- spreading optional dynamic module

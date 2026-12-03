@@ -245,6 +245,9 @@ export async function cleanupTestData(): Promise<void> {
   await ds.query(`DELETE FROM security_alerts`);
   // Domain tables
   await ds.query(`DELETE FROM activity_logs`);
+  await ds.query(`DELETE FROM notes`);
+  await ds.query(`DELETE FROM task_requirements`);
+  await ds.query(`DELETE FROM requirements`);
   await ds.query(`DELETE FROM task_comment_reads`);
   await ds.query(`DELETE FROM comments`);
   await ds.query(`DELETE FROM task_assignees`);
