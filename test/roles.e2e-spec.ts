@@ -345,6 +345,48 @@ describe('Manager and QA roles (e2e)', () => {
 
   // ─── Existing roles keep their behaviour ─────────────────────────
 
+  describe('effective role in the project list', () => {
+    const roles = async (user: AuthenticatedUser) => {
+      const res = await authGet(app, '/api/projects', token(user)).expect(200);
+      return Object.fromEntries(
+        (
+          res.body.data as {
+            id: string;
+            myRole: string | null;
+            viaManager: boolean;
+          }[]
+        ).map((p) => [p.id, { myRole: p.myRole, viaManager: p.viaManager }]),
+      );
+    };
+
+    it('tells each user its role in every listed project', async () => {
+      expect((await roles(owner))[projectA]).toEqual({
+        myRole: 'owner',
+        viaManager: false,
+      });
+      expect((await roles(qa))[projectA]).toEqual({
+        myRole: 'qa',
+        viaManager: false,
+      });
+      expect((await roles(dev))[projectA]).toEqual({
+        myRole: 'member',
+        viaManager: false,
+      });
+    });
+
+    it('marks organization projects seen as manager', async () => {
+      const managerRoles = await roles(manager);
+      expect(managerRoles[projectA]).toEqual({
+        myRole: 'qa',
+        viaManager: true,
+      });
+      expect(managerRoles[projectB]).toEqual({
+        myRole: 'qa',
+        viaManager: true,
+      });
+    });
+  });
+
   describe('existing roles', () => {
     it('a member still cannot edit a task created by someone else', async () => {
       const ownerTask = (await createTask(projectA, owner))!;

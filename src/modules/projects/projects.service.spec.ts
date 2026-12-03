@@ -269,11 +269,17 @@ describe('ProjectsService', () => {
         getMany: jest.fn().mockResolvedValue([mockProject]),
       };
       projectRepository.createQueryBuilder.mockReturnValue(mockQb as any);
+      memberRepository.find.mockResolvedValue([
+        { projectId: mockProject.id, role: ProjectRole.MEMBER } as any,
+      ]);
+      dataSource.query.mockResolvedValue([]);
 
       const result = await service.findAll(mockUserId);
 
       expect(projectRepository.createQueryBuilder).toHaveBeenCalledWith('p');
-      expect(result).toEqual([mockProject]);
+      expect(result).toEqual([
+        expect.objectContaining({ id: mockProject.id, viaManager: false }),
+      ]);
       // default: isActive, user filter, parentId IS NULL
       expect(mockQb.where).toHaveBeenCalled();
       expect(mockQb.andWhere).toHaveBeenCalled();

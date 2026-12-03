@@ -7,7 +7,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Project } from './entities/project.entity';
 import { ProjectMember, ProjectRole } from './entities/project-member.entity';
@@ -29,6 +29,12 @@ export interface ProjectWithMeta {
   childCount: number;
   [key: string]: unknown;
 }
+
+/** A listed project with the requesting user's effective role. */
+export type ProjectWithRole = Project & {
+  myRole: ProjectRole | null;
+  viaManager: boolean;
+};
 
 @Injectable()
 export class ProjectsService {
@@ -101,7 +107,7 @@ export class ProjectsService {
     organizationId?: string,
     personal?: boolean,
     includeChildren = false,
-  ): Promise<Project[]> {
+  ): Promise<ProjectWithRole[]> {
     const qb = this.projectRepository
       .createQueryBuilder('p')
       .where('p.isActive = :isActive', { isActive: true })
@@ -123,7 +129,54 @@ export class ProjectsService {
       qb.andWhere('p.parentId IS NULL');
     }
 
-    return qb.orderBy('p.createdAt', 'DESC').getMany();
+    const projects = await qb.orderBy('p.createdAt', 'DESC').getMany();
+    return this.withMyRole(projects, userId);
+  }
+
+  /**
+   * Adds the user's effective role to each project (`myRole`), and whether it
+   * comes from being manager of the project's organization (`viaManager`).
+   * Two queries for the whole list.
+   */
+  private async withMyRole(
+    projects: Project[],
+    userId: string,
+  ): Promise<ProjectWithRole[]> {
+    if (projects.length === 0) return [];
+    const memberships = await this.memberRepository.find({
+      where: { userId, projectId: In(projects.map((p) => p.id)) },
+      select: ['projectId', 'role'],
+    });
+    const roleByProject = new Map(
+      memberships.map((m) => [m.projectId, m.role]),
+    );
+    const orgIds = [
+      ...new Set(projects.map((p) => p.organizationId).filter(Boolean)),
+    ] as string[];
+    const managedOrgs = new Set<string>();
+    if (orgIds.length > 0) {
+      const rows: { organizationId: string }[] = await this.dataSource.query(
+        `SELECT "organizationId" FROM organization_members
+          WHERE "userId" = $1 AND role = $2 AND "organizationId" = ANY($3)`,
+        [userId, OrganizationRole.MANAGER, orgIds],
+      );
+      rows.forEach((r) => managedOrgs.add(r.organizationId));
+    }
+    return projects.map((project) => {
+      let role = roleByProject.get(project.id) ?? null;
+      if (project.ownerId === userId) {
+        role = strongestProjectRole(role, ProjectRole.OWNER);
+      }
+      const isManager =
+        !!project.organizationId && managedOrgs.has(project.organizationId);
+      const myRole = isManager
+        ? strongestProjectRole(role, ProjectRole.QA)
+        : role;
+      return Object.assign(project, {
+        myRole,
+        viaManager: isManager && myRole !== role,
+      });
+    });
   }
 
   async findById(identifier: string): Promise<ProjectWithMeta> {

@@ -91,6 +91,7 @@ Migration `1764000000000-CreateRequirementsAndNotes` creates `requirements`, `ta
 
 - `manager` is an organization role (`POST /organizations/:id/members` with `role: "manager"`). It gives `qa` powers in every project of that organization without a `project_members` row, and those projects appear in `GET /projects`. Organization `owner`/`admin` get no project access from their organization role.
 - `qa` is a project role (`POST /projects/:id/members` with `role: "qa"`), limited to that project.
+- `GET /projects` returns, per project, `myRole` (the caller's effective role: `owner`, `admin`, `qa`, `member`, `viewer`) and `viaManager` (`true` when that role comes only from being organization manager). Clients such as the herdr panel use them to choose role-based views; the backend still enforces every permission.
 - When a manager is also a project member, the stronger role applies (owner > admin > qa > member > viewer).
 - Migration `1765000000000-AddManagerAndQaRoles` adds both enum values. Its `down` refuses while any member still has a new role.
 
