@@ -10,14 +10,20 @@ import {
   Min,
   ValidateIf,
   IsArray,
+  Matches,
 } from 'class-validator';
 import { TaskPriority } from '../entities/task.entity';
 
 export class UpdateTaskDto {
-  @ApiProperty({ required: false })
+  @ApiProperty({
+    required: false,
+    example: 'Implementar login',
+    description: 'Titulo de la tarea; no puede quedar vacio',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(500)
+  @Matches(/\S/, { message: 'El titulo no puede estar vacio' })
   title?: string;
 
   @ApiProperty({ required: false })
