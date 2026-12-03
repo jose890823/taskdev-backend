@@ -15,6 +15,11 @@ export enum OrganizationRole {
   OWNER = 'owner',
   ADMIN = 'admin',
   MEMBER = 'member',
+  /**
+   * Project manager: QA powers in every project of the organization without
+   * being a member of each one.
+   */
+  MANAGER = 'manager',
 }
 
 @Entity('organization_members')

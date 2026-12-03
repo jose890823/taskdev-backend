@@ -11,6 +11,8 @@ import { DataSource, Repository } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Project } from './entities/project.entity';
 import { ProjectMember, ProjectRole } from './entities/project-member.entity';
+import { OrganizationRole } from '../organizations/entities/organization-member.entity';
+import { strongestProjectRole } from '../../common/utils/task-permissions.util';
 import { CreateProjectDto, UpdateProjectDto, AddProjectMemberDto } from './dto';
 import { User } from '../auth/entities/user.entity';
 import { isUuid } from '../../common/utils/identifier.util';
@@ -104,7 +106,9 @@ export class ProjectsService {
       .createQueryBuilder('p')
       .where('p.isActive = :isActive', { isActive: true })
       .andWhere(
-        '(p.ownerId = :userId OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectId" = p.id AND pm."userId" = :userId))',
+        `(p.ownerId = :userId
+          OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectId" = p.id AND pm."userId" = :userId)
+          OR EXISTS (SELECT 1 FROM organization_members om WHERE om."organizationId" = p."organizationId" AND om."userId" = :userId AND om.role = '${OrganizationRole.MANAGER}'))`,
         { userId },
       );
 
@@ -347,13 +351,17 @@ export class ProjectsService {
     );
   }
 
+  /** True when the user has any effective role in the project. */
   async isMember(projectId: string, userId: string): Promise<boolean> {
-    const member = await this.memberRepository.findOne({
-      where: { projectId, userId },
-    });
-    return !!member;
+    return (await this.getMemberRole(projectId, userId)) !== null;
   }
 
+  /**
+   * Effective role of the user in the project: the membership role, raised to
+   * QA when the user is manager of the project's organization (an
+   * organization manager reviews every project of it without joining each
+   * one). Owner/admin of the organization get nothing from this.
+   */
   async getMemberRole(
     projectId: string,
     userId: string,
@@ -361,7 +369,12 @@ export class ProjectsService {
     const member = await this.memberRepository.findOne({
       where: { projectId, userId },
     });
-    return member?.role || null;
+    const memberRole = member?.role ?? null;
+    if (strongestProjectRole(memberRole, ProjectRole.QA) === memberRole) {
+      return memberRole;
+    }
+    const isManager = await this.isOrganizationManager(projectId, userId);
+    return isManager ? ProjectRole.QA : memberRole;
   }
 
   async verifyMemberAccess(
@@ -370,12 +383,29 @@ export class ProjectsService {
     isSuperAdmin = false,
   ): Promise<void> {
     if (isSuperAdmin) return;
-    const member = await this.memberRepository.findOne({
-      where: { projectId, userId },
-    });
-    if (!member) {
+    if (!(await this.isMember(projectId, userId))) {
       throw new ForbiddenException('No tienes acceso a este proyecto');
     }
+  }
+
+  private async isOrganizationManager(
+    projectId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const rows: { isManager: boolean }[] = await this.dataSource.query(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM projects p
+           JOIN organization_members om
+             ON om."organizationId" = p."organizationId"
+          WHERE p.id = $1
+            AND p."deletedAt" IS NULL
+            AND om."userId" = $2
+            AND om.role = '${OrganizationRole.MANAGER}'
+       ) AS "isManager"`,
+      [projectId, userId],
+    );
+    return rows[0]?.isManager === true;
   }
 
   async addMemberByUserId(

@@ -84,6 +84,7 @@ describe('ProjectsService', () => {
 
     const mockDataSource = {
       transaction: jest.fn(),
+      query: jest.fn().mockResolvedValue([]),
       getRepository: jest.fn().mockReturnValue({
         findOne: jest.fn().mockResolvedValue({ id: mockMemberUserId }),
       }),
@@ -288,6 +289,11 @@ describe('ProjectsService', () => {
       projectRepository.createQueryBuilder.mockReturnValue(mockQb as any);
 
       await service.findAll(mockUserId, mockOrgId);
+
+      // organization managers see every project of their organizations
+      const userFilter = mockQb.andWhere.mock.calls[0][0] as string;
+      expect(userFilter).toContain('organization_members');
+      expect(userFilter).toContain("om.role = 'manager'");
 
       // Should have andWhere for organizationId
       expect(mockQb.andWhere).toHaveBeenCalledWith(
@@ -711,6 +717,78 @@ describe('ProjectsService', () => {
       const result = await service.getMemberRole(mockProjectId, mockUserId);
 
       expect(result).toBeNull();
+    });
+  });
+
+  describe('getMemberRole for organization managers', () => {
+    it('gives QA powers to a manager of the project organization without membership', async () => {
+      memberRepository.findOne.mockResolvedValue(null);
+      dataSource.query.mockResolvedValue([{ isManager: true }]);
+
+      const result = await service.getMemberRole(mockProjectId, mockUserId);
+
+      expect(result).toBe(ProjectRole.QA);
+      const [sql, params] = dataSource.query.mock.calls[0] as [
+        string,
+        string[],
+      ];
+      expect(sql).toContain('organization_members');
+      expect(sql).toContain("'manager'");
+      expect(params).toEqual([mockProjectId, mockUserId]);
+    });
+
+    it('upgrades a weaker membership (viewer) of a manager to QA', async () => {
+      memberRepository.findOne.mockResolvedValue({
+        ...mockMember,
+        role: ProjectRole.VIEWER,
+      } as ProjectMember);
+      dataSource.query.mockResolvedValue([{ isManager: true }]);
+
+      expect(await service.getMemberRole(mockProjectId, mockUserId)).toBe(
+        ProjectRole.QA,
+      );
+    });
+
+    it('keeps a stronger membership role and skips the organization lookup', async () => {
+      memberRepository.findOne.mockResolvedValue({
+        ...mockMember,
+        role: ProjectRole.ADMIN,
+      } as ProjectMember);
+
+      expect(await service.getMemberRole(mockProjectId, mockUserId)).toBe(
+        ProjectRole.ADMIN,
+      );
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+
+    it('returns null for someone who is neither member nor manager', async () => {
+      memberRepository.findOne.mockResolvedValue(null);
+      dataSource.query.mockResolvedValue([{ isManager: false }]);
+
+      expect(await service.getMemberRole(mockProjectId, mockUserId)).toBeNull();
+      expect(await service.isMember(mockProjectId, mockUserId)).toBe(false);
+      await expect(
+        service.verifyMemberAccess(mockProjectId, mockUserId),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('lets a manager pass isMember and verifyMemberAccess', async () => {
+      memberRepository.findOne.mockResolvedValue(null);
+      dataSource.query.mockResolvedValue([{ isManager: true }]);
+
+      expect(await service.isMember(mockProjectId, mockUserId)).toBe(true);
+      await expect(
+        service.verifyMemberAccess(mockProjectId, mockUserId),
+      ).resolves.toBeUndefined();
+    });
+
+    it('never makes a manager a project admin', async () => {
+      memberRepository.findOne.mockResolvedValue(null);
+      dataSource.query.mockResolvedValue([{ isManager: true }]);
+
+      expect(await service.hasAdminAccess(mockProjectId, mockUserId)).toBe(
+        false,
+      );
     });
   });
 

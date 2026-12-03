@@ -23,10 +23,12 @@ All routes are under `/api`, return the standard envelope (`{ success, data, ...
 | Action | Who |
 |---|---|
 | Read requirements, progress, summary | Any project member (viewer included) |
-| Create, edit, reorder, import, link/unlink | Project owner, admin, member |
+| Create, edit, reorder, import, link/unlink | Project owner, admin, qa, member |
 | Delete a requirement | Project owner, admin |
 | Read and add notes | Whoever can see the requirement/task |
 | Edit or delete a note | Its author (or super admin) |
+
+An organization `manager` acts as project `qa` in every project of its organization (see "Roles" below).
 
 API key scopes: `requirements:read`, `requirements:write`, `notes:read`, `notes:write`. Routes without `:projectId` in the path need `?projectId=<bound project>` when called with an API key.
 
@@ -76,3 +78,19 @@ API key scopes: `requirements:read`, `requirements:write`, `notes:read`, `notes:
 ## Database
 
 Migration `1764000000000-CreateRequirementsAndNotes` creates `requirements`, `task_requirements` (PK `requirementId, taskId`) and `notes` (CHECK: exactly one of `requirementId` / `taskId`), and adds the four activity types. It matches TypeORM `synchronize` output exactly (`schema:log` is clean after `migration:run`).
+
+## Roles: organization manager and project QA
+
+| Capability | owner / admin (project) | qa (project) / manager (organization) | member | viewer |
+|---|---|---|---|---|
+| See the project, its tasks, requirements, notes | yes | yes | yes | yes |
+| Create tasks and requirements, link them | yes | yes | yes | no |
+| Edit, assign and change status of any task | yes | yes | own tasks only | no |
+| Delete tasks or requirements | yes | no | no | no |
+| Manage statuses, modules, members | yes | no | no | no |
+
+- `manager` is an organization role (`POST /organizations/:id/members` with `role: "manager"`). It gives `qa` powers in every project of that organization without a `project_members` row, and those projects appear in `GET /projects`. Organization `owner`/`admin` get no project access from their organization role.
+- `qa` is a project role (`POST /projects/:id/members` with `role: "qa"`), limited to that project.
+- When a manager is also a project member, the stronger role applies (owner > admin > qa > member > viewer).
+- Migration `1765000000000-AddManagerAndQaRoles` adds both enum values. Its `down` refuses while any member still has a new role.
+

@@ -16,6 +16,8 @@ export enum ProjectRole {
   ADMIN = 'admin',
   MEMBER = 'member',
   VIEWER = 'viewer',
+  /** Creates, assigns and reviews any task of the project; never deletes. */
+  QA = 'qa',
 }
 
 @Entity('project_members')
