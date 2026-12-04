@@ -26,6 +26,14 @@ export class TaskAssignee {
   @JoinColumn({ name: 'userId' })
   user?: User;
 
+  /** Who assigned this person; null on assignments made before it was recorded. */
+  @Column({ type: 'uuid', nullable: true })
+  assignedById: string | null;
+
+  @ManyToOne(() => User, { eager: false, nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'assignedById' })
+  assignedBy?: User | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

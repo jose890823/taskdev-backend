@@ -1471,6 +1471,7 @@ describe('TasksService', () => {
         firstName: 'Jane',
         lastName: 'Doe',
         email: 'jane@test.com',
+        assignedBy: null,
       });
     });
 
@@ -1483,5 +1484,199 @@ describe('TasksService', () => {
 
       expect(result).toHaveLength(0);
     });
+  });
+});
+
+describe('TasksService: who created a task and who assigned each person', () => {
+  const creator = { id: 'user-1', firstName: 'Ana', lastName: 'Creadora' };
+  const assigner = { id: 'user-9', firstName: 'Luis', lastName: 'Lider' };
+  const person = (id: string) => ({
+    id,
+    firstName: 'P',
+    lastName: id,
+    email: `${id}@x.com`,
+  });
+
+  let service: TasksService;
+  const taskRepo = {
+    create: jest.fn((d: unknown) => d),
+    save: jest.fn((d: unknown) => Promise.resolve(d)),
+    findOne: jest.fn(),
+    find: jest.fn(),
+    createQueryBuilder: jest.fn(),
+  };
+  const assigneeRepo = {
+    create: jest.fn((d: unknown) => d),
+    save: jest.fn(),
+    find: jest.fn(),
+    delete: jest.fn(),
+    createQueryBuilder: jest.fn(),
+  };
+  const userQb = createMockQueryBuilder([]);
+  const manager = {
+    delete: jest.fn(),
+    save: jest.fn((_e: unknown, d: unknown) => Promise.resolve(d)),
+  };
+  const dataSource = {
+    createQueryRunner: () => ({
+      connect: jest.fn(),
+      startTransaction: jest.fn(),
+      commitTransaction: jest.fn(),
+      rollbackTransaction: jest.fn(),
+      release: jest.fn(),
+      manager,
+    }),
+    getRepository: () => ({ createQueryBuilder: () => userQb }),
+  };
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    userQb.getMany.mockResolvedValue([creator]);
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TasksService,
+        { provide: getRepositoryToken(Task), useValue: taskRepo },
+        { provide: getRepositoryToken(TaskAssignee), useValue: assigneeRepo },
+        {
+          provide: TaskAiUsageService,
+          useValue: {
+            getSummaries: jest.fn().mockResolvedValue(new Map()),
+            getSummary: jest.fn(),
+          },
+        },
+        {
+          provide: TaskStatusesService,
+          useValue: { getDefaultStatus: jest.fn(), findById: jest.fn() },
+        },
+        { provide: ProjectsService, useValue: {} },
+        { provide: OrganizationsService, useValue: {} },
+        { provide: DataSource, useValue: dataSource },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+      ],
+    }).compile();
+    service = module.get(TasksService);
+  });
+
+  it('records the creator as who assigned the people of a new task', async () => {
+    await service.create(
+      { title: 'T', assignedToIds: ['user-2'] },
+      mockUser({ id: 'user-1' }),
+    );
+    expect(assigneeRepo.create).toHaveBeenCalledWith({
+      taskId: undefined,
+      userId: 'user-2',
+      assignedById: 'user-1',
+    });
+  });
+
+  it('keeps who assigned the people already there; new ones by who edits', async () => {
+    taskRepo.findOne.mockResolvedValue(mockTask({ id: 'task-1' }));
+    assigneeRepo.find.mockResolvedValue([
+      {
+        taskId: 'task-1',
+        userId: 'user-2',
+        user: person('user-2'),
+        assignedBy: assigner,
+      },
+      {
+        taskId: 'task-1',
+        userId: 'user-4',
+        user: person('user-4'),
+        assignedBy: null,
+      },
+    ]);
+    await service.update(
+      'task-1',
+      { assignedToIds: ['user-2', 'user-4', 'user-3'] },
+      mockUser({ id: 'user-5' }),
+    );
+    const saved = manager.save.mock.calls.find(
+      ([entity]) => entity === TaskAssignee,
+    )?.[1] as unknown[];
+    expect(saved).toEqual([
+      { taskId: 'task-1', userId: 'user-2', assignedById: 'user-9' },
+      { taskId: 'task-1', userId: 'user-4', assignedById: null },
+      { taskId: 'task-1', userId: 'user-3', assignedById: 'user-5' },
+    ]);
+  });
+
+  it('a task shows who created it and who assigned each person', async () => {
+    taskRepo.findOne.mockResolvedValue(
+      mockTask({ id: 'task-1', createdById: 'user-1' }),
+    );
+    assigneeRepo.find.mockResolvedValue([
+      {
+        taskId: 'task-1',
+        userId: 'user-2',
+        user: person('user-2'),
+        assignedBy: assigner,
+      },
+      {
+        taskId: 'task-1',
+        userId: 'user-3',
+        user: person('user-3'),
+        assignedBy: null,
+      },
+    ]);
+    const task = await service.findByIdWithAssignees('task-1');
+    expect(task.createdBy).toEqual(creator);
+    expect(task.assignees).toEqual([
+      { ...person('user-2'), assignedBy: assigner },
+      { ...person('user-3'), assignedBy: null },
+    ]);
+    expect(assigneeRepo.find).toHaveBeenCalledWith({
+      where: { taskId: 'task-1' },
+      relations: ['user', 'assignedBy'],
+    });
+  });
+
+  it('my tasks show who created each one and who assigned each person', async () => {
+    taskRepo.createQueryBuilder.mockReturnValue(
+      createMockQueryBuilder([
+        mockTask({ id: 'task-1', createdById: 'user-1' }),
+      ]),
+    );
+    assigneeRepo.createQueryBuilder.mockReturnValue(
+      createMockQueryBuilder([
+        {
+          taskId: 'task-1',
+          userId: 'user-2',
+          user: person('user-2'),
+          assignedBy: assigner,
+        },
+      ]),
+    );
+    const [task] = await service.findMyTasks('user-2');
+    expect(task.createdBy).toEqual(creator);
+    expect(task.assignees).toEqual([
+      { ...person('user-2'), assignedBy: assigner },
+    ]);
+  });
+
+  it('the project task list shows them too', async () => {
+    const mainQb = createMockQueryBuilder(
+      [mockTask({ id: 'task-1', createdById: 'user-1' })],
+      1,
+    );
+    taskRepo.createQueryBuilder.mockReturnValue(mainQb);
+    assigneeRepo.createQueryBuilder.mockReturnValue(
+      createMockQueryBuilder([
+        {
+          taskId: 'task-1',
+          userId: 'user-2',
+          user: person('user-2'),
+          assignedBy: assigner,
+        },
+      ]),
+    );
+    const { data } = await service.findAll(
+      { projectId: 'project-1' } as never,
+      'user-2',
+      true,
+    );
+    expect(data[0].createdBy).toEqual(creator);
+    expect(data[0].assignees).toEqual([
+      { ...person('user-2'), assignedBy: assigner },
+    ]);
   });
 });

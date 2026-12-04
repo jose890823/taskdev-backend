@@ -26,11 +26,20 @@ import { TaskCommentRead } from '../comments/entities/task-comment-read.entity';
 import { TaskAiUsageService } from './task-ai-usage.service';
 import { OrganizationRole } from '../organizations/entities/organization-member.entity';
 
+/** A person shown beside a task: who created it, or who assigned someone. */
+export interface PersonRef {
+  id: string;
+  firstName: string;
+  lastName: string;
+}
+
 export interface TaskAssigneeRef {
   id: string;
   firstName: string;
   lastName: string;
   email: string;
+  /** Who assigned this person; null on assignments older than the record. */
+  assignedBy: PersonRef | null;
 }
 
 export interface TaskWithAssignees {
@@ -81,7 +90,7 @@ export class TasksService {
 
     // Save assignees in join table
     if (assignedToIds.length > 0) {
-      await this.saveAssignees(task.id, assignedToIds);
+      await this.saveAssignees(task.id, assignedToIds, user.id);
 
       // Emitir evento task.assigned para cada asignado (excepto el creador)
       const assignerName = `${user.firstName} ${user.lastName}`;
@@ -172,33 +181,25 @@ export class TasksService {
     const assignees = await this.taskAssigneeRepository
       .createQueryBuilder('ta')
       .leftJoinAndSelect('ta.user', 'u')
+      .leftJoinAndSelect('ta.assignedBy', 'ab')
       .where('ta.taskId IN (:...taskIds)', { taskIds })
       .select([
         'ta.id',
         'ta.taskId',
         'ta.userId',
+        'ta.assignedById',
         'u.id',
         'u.firstName',
         'u.lastName',
         'u.email',
+        'ab.id',
+        'ab.firstName',
+        'ab.lastName',
       ])
       .getMany();
 
-    const assigneesByTask: Record<
-      string,
-      { id: string; firstName: string; lastName: string; email: string }[]
-    > = {};
-    for (const a of assignees) {
-      if (!assigneesByTask[a.taskId]) assigneesByTask[a.taskId] = [];
-      if (a.user) {
-        assigneesByTask[a.taskId].push({
-          id: a.user.id,
-          firstName: a.user.firstName,
-          lastName: a.user.lastName,
-          email: a.user.email,
-        });
-      }
-    }
+    const assigneesByTask = this.groupAssignees(assignees);
+    const creators = await this.creatorsOf(tasks);
 
     // Batch query 2: subtask counts per task
     const subtaskCounts = await this.taskRepository
@@ -295,10 +296,7 @@ export class TasksService {
           .map((t) => t.assignedToId!),
       ),
     ];
-    let legacyAssigneeMap: Record<
-      string,
-      { id: string; firstName: string; lastName: string; email: string }
-    > = {};
+    let legacyAssigneeMap: Record<string, TaskAssigneeRef> = {};
     if (legacyAssigneeIds.length > 0) {
       const users = await this.dataSource
         .getRepository(User)
@@ -314,6 +312,7 @@ export class TasksService {
             firstName: u.firstName,
             lastName: u.lastName,
             email: u.email,
+            assignedBy: null,
           },
         ]),
       );
@@ -324,6 +323,7 @@ export class TasksService {
       const taskAssignees = assigneesByTask[task.id] || [];
       return {
         ...task,
+        createdBy: creators.get(task.createdById) ?? null,
         assignees: taskAssignees,
         // Legacy compatibility
         assignedTo:
@@ -390,37 +390,30 @@ export class TasksService {
     const assignees = await this.taskAssigneeRepository
       .createQueryBuilder('ta')
       .leftJoinAndSelect('ta.user', 'u')
+      .leftJoinAndSelect('ta.assignedBy', 'ab')
       .where('ta.taskId IN (:...taskIds)', { taskIds })
       .select([
         'ta.id',
         'ta.taskId',
         'ta.userId',
+        'ta.assignedById',
         'u.id',
         'u.firstName',
         'u.lastName',
         'u.email',
+        'ab.id',
+        'ab.firstName',
+        'ab.lastName',
       ])
       .getMany();
 
-    const assigneesByTask: Record<
-      string,
-      { id: string; firstName: string; lastName: string; email: string }[]
-    > = {};
-    for (const a of assignees) {
-      if (!assigneesByTask[a.taskId]) assigneesByTask[a.taskId] = [];
-      if (a.user) {
-        assigneesByTask[a.taskId].push({
-          id: a.user.id,
-          firstName: a.user.firstName,
-          lastName: a.user.lastName,
-          email: a.user.email,
-        });
-      }
-    }
+    const assigneesByTask = this.groupAssignees(assignees);
+    const creators = await this.creatorsOf(tasks);
 
     const usageSummaries = await this.taskAiUsageService.getSummaries(taskIds);
     return tasks.map((task) => ({
       ...task,
+      createdBy: creators.get(task.createdById) ?? null,
       assignees: assigneesByTask[task.id] || [],
       assignedTo: assigneesByTask[task.id]?.[0] || null,
       aiUsage: usageSummaries.get(task.id),
@@ -455,13 +448,16 @@ export class TasksService {
             firstName: user.firstName,
             lastName: user.lastName,
             email: user.email,
+            assignedBy: null,
           },
         ];
       }
     }
 
+    const creators = await this.creatorsOf([task]);
     return {
       ...task,
+      createdBy: creators.get(task.createdById) ?? null,
       assignees,
       aiUsage: await this.taskAiUsageService.getSummary(task.id),
     };
@@ -487,10 +483,13 @@ export class TasksService {
     }
 
     // Handle assignedToIds
-    const oldAssigneeIds =
-      dto.assignedToIds !== undefined
-        ? (await this.getTaskAssignees(id)).map((a) => a.id)
-        : [];
+    const oldAssignees =
+      dto.assignedToIds !== undefined ? await this.getTaskAssignees(id) : [];
+    const oldAssigneeIds = oldAssignees.map((a) => a.id);
+    // People who stay keep who assigned them; new ones are assigned by the editor.
+    const oldAssigners = new Map(
+      oldAssignees.map((a) => [a.id, a.assignedBy?.id ?? null]),
+    );
 
     // CW-40: Wrap assignee update + task save in a transaction
     if (dto.assignedToIds !== undefined) {
@@ -515,7 +514,13 @@ export class TasksService {
         await queryRunner.manager.delete(TaskAssignee, { taskId: id });
         if (assignedToIdsFromDto.length > 0) {
           const entities = assignedToIdsFromDto.map((userId) =>
-            this.taskAssigneeRepository.create({ taskId: id, userId }),
+            this.taskAssigneeRepository.create({
+              taskId: id,
+              userId,
+              assignedById: oldAssigners.has(userId)
+                ? (oldAssigners.get(userId) ?? null)
+                : (currentUser?.id ?? null),
+            }),
           );
           await queryRunner.manager.save(TaskAssignee, entities);
         }
@@ -606,7 +611,12 @@ export class TasksService {
       }
     }
 
-    return { ...savedTask, assignees };
+    const creators = await this.creatorsOf([savedTask]);
+    return {
+      ...savedTask,
+      createdBy: creators.get(savedTask.createdById) ?? null,
+      assignees,
+    };
   }
 
   async remove(identifier: string): Promise<void> {
@@ -648,24 +658,15 @@ export class TasksService {
     const subtaskIds = subtasks.map((s) => s.id);
     const assignees = await this.taskAssigneeRepository.find({
       where: { taskId: In(subtaskIds) },
-      relations: ['user'],
+      relations: ['user', 'assignedBy'],
     });
 
-    const assigneesByTask: Record<string, any[]> = {};
-    for (const a of assignees) {
-      if (!assigneesByTask[a.taskId]) assigneesByTask[a.taskId] = [];
-      if (a.user) {
-        assigneesByTask[a.taskId].push({
-          id: a.user.id,
-          firstName: a.user.firstName,
-          lastName: a.user.lastName,
-          email: a.user.email,
-        });
-      }
-    }
+    const assigneesByTask = this.groupAssignees(assignees);
+    const creators = await this.creatorsOf(subtasks);
 
     return subtasks.map((sub) => ({
       ...sub,
+      createdBy: creators.get(sub.createdById) ?? null,
       assignees: assigneesByTask[sub.id] || [],
     }));
   }
@@ -948,36 +949,68 @@ export class TasksService {
     }
   }
 
-  async getTaskAssignees(
-    taskId: string,
-  ): Promise<
-    { id: string; firstName: string; lastName: string; email: string }[]
-  > {
+  async getTaskAssignees(taskId: string): Promise<TaskAssigneeRef[]> {
     const assignees = await this.taskAssigneeRepository.find({
       where: { taskId },
-      relations: ['user'],
+      relations: ['user', 'assignedBy'],
     });
+    return assignees.filter((a) => a.user).map((a) => this.toAssigneeRef(a));
+  }
 
-    return assignees
-      .filter((a) => a.user)
-      .map((a) => ({
-        id: a.user!.id,
-        firstName: a.user!.firstName,
-        lastName: a.user!.lastName,
-        email: a.user!.email,
-      }));
+  /** An assignee as tasks show it: the person, and who assigned them. */
+  private toAssigneeRef(a: TaskAssignee): TaskAssigneeRef {
+    return {
+      id: a.user!.id,
+      firstName: a.user!.firstName,
+      lastName: a.user!.lastName,
+      email: a.user!.email,
+      assignedBy: a.assignedBy ? this.toPersonRef(a.assignedBy) : null,
+    };
+  }
+
+  private toPersonRef(
+    u: Pick<User, 'id' | 'firstName' | 'lastName'>,
+  ): PersonRef {
+    return { id: u.id, firstName: u.firstName, lastName: u.lastName };
+  }
+
+  private groupAssignees(
+    assignees: TaskAssignee[],
+  ): Record<string, TaskAssigneeRef[]> {
+    const byTask: Record<string, TaskAssigneeRef[]> = {};
+    for (const a of assignees) {
+      if (!byTask[a.taskId]) byTask[a.taskId] = [];
+      if (a.user) byTask[a.taskId].push(this.toAssigneeRef(a));
+    }
+    return byTask;
+  }
+
+  /** Who created each task, by user id, in one query. */
+  private async creatorsOf(
+    tasks: Pick<Task, 'createdById'>[],
+  ): Promise<Map<string, PersonRef>> {
+    const ids = [...new Set(tasks.map((t) => t.createdById).filter(Boolean))];
+    if (ids.length === 0) return new Map();
+    const users = await this.dataSource
+      .getRepository(User)
+      .createQueryBuilder('u')
+      .select(['u.id', 'u.firstName', 'u.lastName'])
+      .where('u.id IN (:...ids)', { ids })
+      .getMany();
+    return new Map(users.map((u) => [u.id, this.toPersonRef(u)]));
   }
 
   private async saveAssignees(
     taskId: string,
     userIds: string[],
+    assignedById: string | null,
   ): Promise<void> {
     // Delete existing and re-insert
     await this.taskAssigneeRepository.delete({ taskId });
 
     if (userIds.length > 0) {
       const entities = userIds.map((userId) =>
-        this.taskAssigneeRepository.create({ taskId, userId }),
+        this.taskAssigneeRepository.create({ taskId, userId, assignedById }),
       );
       await this.taskAssigneeRepository.save(entities);
     }
