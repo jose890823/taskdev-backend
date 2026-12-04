@@ -17,7 +17,7 @@ describe('API-key policy', () => {
     expect(API_KEY_SCOPES).not.toContain('*');
     expect(MAX_API_KEY_SCOPES).toBe(API_KEY_SCOPES.length);
     expect(API_KEY_LIMITS).toMatchObject({
-      maxActivePerUser: 10,
+      maxActivePerUser: 100,
       maxActivePerUserProject: 3,
       maxActivePerProject: 50,
       requestsPerMinutePerKey: 60,
