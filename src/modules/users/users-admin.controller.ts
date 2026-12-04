@@ -55,7 +55,10 @@ export class UsersAdminController {
     description: 'List of users',
   })
   async getAllUsers(@Query() filter: UserFilterDto) {
-    return this.usersService.findAll(filter);
+    // With a message the ResponseInterceptor sends the list as `data` and the
+    // pagination beside it, which is what the admin's user list reads.
+    const result = await this.usersService.findAll(filter);
+    return { ...result, message: 'Usuarios obtenidos exitosamente' };
   }
 
   @Get('search')
