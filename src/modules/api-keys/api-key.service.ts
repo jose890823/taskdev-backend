@@ -43,6 +43,7 @@ import {
 import { McpApiKey } from './entities/mcp-api-key.entity';
 import { ApiKeyRequestContext, RequestIdentity } from './api-key.types';
 import { ApiKeyFeatureFlagService } from './api-key-feature-flag.service';
+import { ApiKeyLimitsService } from './api-key-limits.service';
 import {
   isProjectBindingAllowed,
   sanitizeApiKeyAuditMetadata,
@@ -74,6 +75,7 @@ export class ApiKeyService {
     private readonly securityEventService: SecurityEventService,
     private readonly cacheService: CacheService,
     private readonly dataSource: DataSource,
+    private readonly limitsService: ApiKeyLimitsService,
   ) {}
 
   async authenticate(
@@ -587,6 +589,7 @@ export class ApiKeyService {
       isManager
         ? repository.count(McpApiKey, { where })
         : repository.count({ where });
+    const limits = await this.limitsService.getActiveLimits();
     const [userCount, userProjectCount, projectCount] = await Promise.all([
       count({ ownerId, revokedAt: IsNull(), expiresAt: MoreThan(now) }),
       count({
@@ -597,17 +600,17 @@ export class ApiKeyService {
       }),
       count({ projectId, revokedAt: IsNull(), expiresAt: MoreThan(now) }),
     ]);
-    if (userCount >= API_KEY_LIMITS.maxActivePerUser) {
+    if (userCount >= limits.maxActivePerUser) {
       throw new ConflictException(
         'El usuario alcanzo el limite de API keys activas',
       );
     }
-    if (userProjectCount >= API_KEY_LIMITS.maxActivePerUserProject) {
+    if (userProjectCount >= limits.maxActivePerUserProject) {
       throw new ConflictException(
         'El usuario alcanzo el limite de API keys activas para el proyecto',
       );
     }
-    if (projectCount >= API_KEY_LIMITS.maxActivePerProject) {
+    if (projectCount >= limits.maxActivePerProject) {
       throw new ConflictException(
         'El proyecto alcanzo el limite de API keys activas',
       );

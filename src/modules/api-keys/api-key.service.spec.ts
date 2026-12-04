@@ -80,6 +80,10 @@ describe('ApiKeyService', () => {
     ),
   };
 
+  const limitsService = {
+    getActiveLimits: jest.fn(),
+  };
+
   let service: ApiKeyService;
 
   beforeEach(() => {
@@ -90,6 +94,11 @@ describe('ApiKeyService', () => {
     keyRepository.find.mockResolvedValue([]);
     keyRepository.count.mockResolvedValue(0);
     cache.incrementWithTtl.mockResolvedValue({ count: 1, retryAfter: 10 });
+    limitsService.getActiveLimits.mockResolvedValue({
+      maxActivePerUser: API_KEY_LIMITS.maxActivePerUser,
+      maxActivePerUserProject: API_KEY_LIMITS.maxActivePerUserProject,
+      maxActivePerProject: API_KEY_LIMITS.maxActivePerProject,
+    });
     service = new ApiKeyService(
       keyRepository as never,
       userRepository as never,
@@ -99,6 +108,7 @@ describe('ApiKeyService', () => {
       securityEvents as never,
       cache as never,
       dataSource as never,
+      limitsService as never,
     );
   });
 
@@ -161,6 +171,68 @@ describe('ApiKeyService', () => {
         eventType: SecurityEventType.API_KEY_REVEALED,
       }),
     );
+  });
+
+  it('rejects a create once the owner reaches the per-user limit saved in settings', async () => {
+    limitsService.getActiveLimits.mockResolvedValue({
+      maxActivePerUser: 2,
+      maxActivePerUserProject: 3,
+      maxActivePerProject: 50,
+    });
+    dataSource.transaction.mockImplementationOnce(async (callback) =>
+      callback({
+        getRepository: jest.fn(),
+        query: jest.fn().mockResolvedValue([]),
+        // Two active keys for the owner in other projects, none in this one.
+        count: jest.fn(async (_entity, { where }) =>
+          'ownerId' in where && !('projectId' in where) ? 2 : 0,
+        ),
+      }),
+    );
+
+    await expect(
+      service.create(
+        {
+          name: 'CI key',
+          projectId: 'project-1',
+          scopes: ['tasks:read'] as ApiKeyScope[],
+          expirationDays: 90,
+        },
+        owner,
+      ),
+    ).rejects.toThrow('El usuario alcanzo el limite de API keys activas');
+  });
+
+  it('allows a create under the default per-user limit of 100 keys', async () => {
+    dataSource.transaction.mockImplementationOnce(async (callback) =>
+      callback({
+        getRepository: jest.fn(),
+        query: jest.fn().mockResolvedValue([]),
+        // Ten active keys elsewhere: the old hard cap, now under the default.
+        count: jest.fn(async (_entity, { where }) =>
+          'ownerId' in where && !('projectId' in where) ? 10 : 0,
+        ),
+        create: jest.fn((_, value) => value),
+        save: jest.fn(async (value) => ({
+          ...value,
+          id: 'key-11',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })),
+      }),
+    );
+
+    const result = await service.create(
+      {
+        name: 'Eleventh key',
+        projectId: 'project-1',
+        scopes: ['tasks:read'] as ApiKeyScope[],
+        expirationDays: 90,
+      },
+      owner,
+    );
+
+    expect(result.secret).toMatch(/^thk_/);
   });
 
   it('serializes concurrent creates at the active user-project capacity', async () => {
@@ -237,6 +309,7 @@ describe('ApiKeyService', () => {
       securityEvents as never,
       cache as never,
       localDataSource as never,
+      limitsService as never,
     );
 
     const attempts = await Promise.allSettled([
