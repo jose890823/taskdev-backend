@@ -16,7 +16,7 @@ export enum ProjectRole {
   ADMIN = 'admin',
   MEMBER = 'member',
   VIEWER = 'viewer',
-  /** Creates, assigns and reviews any task of the project; never deletes. */
+  /** Creates, assigns and reviews any task of the project; deletes only the ones it created. */
   QA = 'qa',
 }
 
