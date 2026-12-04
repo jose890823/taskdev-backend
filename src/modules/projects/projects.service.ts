@@ -465,6 +465,7 @@ export class ProjectsService {
     projectId: string,
     userId: string,
     role: ProjectRole,
+    addedByName = 'El sistema',
   ): Promise<ProjectMember> {
     const existing = await this.memberRepository.findOne({
       where: { projectId, userId },
@@ -482,7 +483,7 @@ export class ProjectsService {
       projectSlug: project.slug,
       projectName: project.name,
       addedUserId: userId,
-      addedByName: 'El sistema',
+      addedByName,
     });
 
     return saved;

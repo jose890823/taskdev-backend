@@ -188,25 +188,41 @@ export class InvitationsService {
     });
 
     if (existingUser) {
-      // Usuario existe → agregar directamente a org (si no es miembro) y al proyecto
-      try {
-        await this.organizationsService.addMember(
-          project.organizationId as string,
-          { userId: existingUser.id, role: OrganizationRole.MEMBER },
-          user.id,
+      // The project admin authorizes it, as when an emailed invitation is
+      // accepted: no organization admin rights are asked of the inviter.
+      await this.dataSource.transaction(async (manager) => {
+        const orgMember = await manager.findOne(OrganizationMember, {
+          where: {
+            organizationId: project.organizationId as string,
+            userId: existingUser.id,
+          },
+        });
+        if (!orgMember) {
+          await manager.save(
+            manager.create(OrganizationMember, {
+              organizationId: project.organizationId as string,
+              userId: existingUser.id,
+              role: OrganizationRole.MEMBER,
+            }),
+          );
+        }
+        // An invitation sent before they signed up is now settled.
+        await manager.update(
+          Invitation,
+          {
+            projectId,
+            email: existingUser.email,
+            status: InvitationStatus.PENDING,
+          },
+          { status: InvitationStatus.ACCEPTED },
         );
-        this.logger.log(
-          `Usuario ${dto.email} agregado a org ${project.organizationId as string}`,
-        );
-      } catch (e) {
-        if (!(e instanceof ConflictException)) throw e;
-        // Ya es miembro de la org, continuar
-      }
+      });
 
       await this.projectsService.addMemberByUserId(
         projectId,
         existingUser.id,
         projectRole,
+        inviterName,
       );
       this.logger.log(
         `Usuario ${dto.email} agregado al proyecto ${projectId} como ${projectRole}`,

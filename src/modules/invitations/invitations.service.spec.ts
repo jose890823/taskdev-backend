@@ -11,7 +11,10 @@ import { Repository, DataSource } from 'typeorm';
 import { InvitationsService } from './invitations.service';
 import { Invitation, InvitationStatus } from './entities/invitation.entity';
 import { OrganizationsService } from '../organizations/organizations.service';
-import { OrganizationRole } from '../organizations/entities/organization-member.entity';
+import {
+  OrganizationMember,
+  OrganizationRole,
+} from '../organizations/entities/organization-member.entity';
 import { ProjectsService } from '../projects/projects.service';
 import { ProjectRole } from '../projects/entities/project-member.entity';
 import { User, UserRole } from '../auth/entities/user.entity';
@@ -441,10 +444,24 @@ describe('InvitationsService', () => {
       expect(invitationRepository.save).toHaveBeenCalled();
     });
 
-    it('debe agregar directamente si el usuario ya existe en el sistema', async () => {
+    /** A transaction manager whose calls the tests read back. */
+    const useManager = (orgMember: unknown = null) => {
+      const manager = {
+        findOne: jest.fn().mockResolvedValue(orgMember),
+        create: jest.fn().mockImplementation((_e, data) => ({ ...data })),
+        save: jest.fn().mockImplementation((e) => Promise.resolve(e)),
+        update: jest.fn().mockResolvedValue({ affected: 1 }),
+      };
+      mockDataSource.transaction.mockImplementationOnce(async (cb) =>
+        cb(manager),
+      );
+      return manager;
+    };
+
+    it('adds a user already in the system straight to the project, by a project admin who is not an organization admin', async () => {
       userRepository.findOne.mockResolvedValue(mockInvitedUser);
-      organizationsService.addMember.mockResolvedValue(undefined as any);
       projectsService.addMemberByUserId.mockResolvedValue(undefined as any);
+      const manager = useManager();
 
       const result = await service.createProjectInvitation(
         mockProject.id,
@@ -454,26 +471,26 @@ describe('InvitationsService', () => {
 
       expect(result.action).toBe('added');
       expect(result.message).toContain(createProjectDto.email);
-      expect(organizationsService.addMember).toHaveBeenCalledWith(
-        mockOrganization.id,
-        { userId: mockInvitedUser.id, role: OrganizationRole.MEMBER },
-        mockUser.id,
-      );
+      // The project admin authorizes it, as when an emailed invitation is accepted.
+      expect(organizationsService.addMember).not.toHaveBeenCalled();
+      expect(manager.create).toHaveBeenCalledWith(OrganizationMember, {
+        organizationId: mockOrganization.id,
+        userId: mockInvitedUser.id,
+        role: OrganizationRole.MEMBER,
+      });
       expect(projectsService.addMemberByUserId).toHaveBeenCalledWith(
         mockProject.id,
         mockInvitedUser.id,
         ProjectRole.MEMBER,
+        `${mockUser.firstName} ${mockUser.lastName}`,
       );
-      // Should NOT create invitation in the repo
       expect(invitationRepository.create).not.toHaveBeenCalled();
     });
 
-    it('debe ignorar ConflictException al agregar miembro existente a la org', async () => {
+    it('an organization member keeps their organization role', async () => {
       userRepository.findOne.mockResolvedValue(mockInvitedUser);
-      organizationsService.addMember.mockRejectedValue(
-        new ConflictException('El usuario ya es miembro'),
-      );
       projectsService.addMemberByUserId.mockResolvedValue(undefined as any);
+      const manager = useManager({ id: 'om-1', role: OrganizationRole.ADMIN });
 
       const result = await service.createProjectInvitation(
         mockProject.id,
@@ -482,13 +499,37 @@ describe('InvitationsService', () => {
       );
 
       expect(result.action).toBe('added');
-      expect(projectsService.addMemberByUserId).toHaveBeenCalled();
+      expect(manager.create).not.toHaveBeenCalled();
+      expect(manager.save).not.toHaveBeenCalled();
     });
 
-    it('debe propagar excepciones no-Conflict al agregar miembro a la org', async () => {
+    it('closes a pending invitation the user had for the project, sent before they signed up', async () => {
       userRepository.findOne.mockResolvedValue(mockInvitedUser);
-      organizationsService.addMember.mockRejectedValue(
-        new ForbiddenException('No tienes permisos'),
+      projectsService.addMemberByUserId.mockResolvedValue(undefined as any);
+      const manager = useManager();
+
+      await service.createProjectInvitation(
+        mockProject.id,
+        createProjectDto,
+        mockUser,
+      );
+
+      expect(manager.update).toHaveBeenCalledWith(
+        Invitation,
+        {
+          projectId: mockProject.id,
+          email: mockInvitedUser.email,
+          status: InvitationStatus.PENDING,
+        },
+        { status: InvitationStatus.ACCEPTED },
+      );
+    });
+
+    it('a user already in the project is refused as before', async () => {
+      userRepository.findOne.mockResolvedValue(mockInvitedUser);
+      useManager();
+      projectsService.addMemberByUserId.mockRejectedValue(
+        new ConflictException('El usuario ya es miembro del proyecto'),
       );
 
       await expect(
@@ -497,7 +538,7 @@ describe('InvitationsService', () => {
           createProjectDto,
           mockUser,
         ),
-      ).rejects.toThrow(ForbiddenException);
+      ).rejects.toThrow('El usuario ya es miembro del proyecto');
     });
 
     it('debe lanzar BadRequestException para proyectos personales', async () => {
