@@ -54,7 +54,10 @@ export class I18nAdminController {
     description: 'Lista de traducciones con paginacion',
   })
   async findAll(@Query() filters: TranslationFilterDto) {
-    return this.i18nService.findAll(filters);
+    // With a message the ResponseInterceptor sends the list as `data` and
+    // the pagination beside it.
+    const result = await this.i18nService.findAll(filters);
+    return { ...result, message: 'Traducciones obtenidas exitosamente' };
   }
 
   @Get('translations/:id')

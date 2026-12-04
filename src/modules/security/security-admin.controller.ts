@@ -108,7 +108,13 @@ export class SecurityAdminController {
   })
   @ApiResponse({ status: 200, description: 'Lista de eventos' })
   async getEvents(@Query() filter: SecurityEventFilterDto) {
-    return this.securityEventService.findAll(filter);
+    // With a message the ResponseInterceptor sends the list as `data` and
+    // the pagination beside it.
+    const result = await this.securityEventService.findAll(filter);
+    return {
+      ...result,
+      message: 'Eventos de seguridad obtenidos exitosamente',
+    };
   }
 
   @Get('events/stats')
@@ -339,12 +345,18 @@ export class SecurityAdminController {
     @Query('limit') limit?: number,
     @Query('offset') offset?: number,
   ) {
-    return this.securityAlertService.findAll({
+    // With a message the ResponseInterceptor sends the list as `data` and
+    // the pagination beside it.
+    const result = await this.securityAlertService.findAll({
       status: status as SecurityAlertStatus | undefined,
       severity: severity as SecurityAlertSeverity | undefined,
       limit: limit ? Number(limit) : undefined,
       offset: offset ? Number(offset) : undefined,
     });
+    return {
+      ...result,
+      message: 'Alertas de seguridad obtenidas exitosamente',
+    };
   }
 
   @Get('alerts/active')

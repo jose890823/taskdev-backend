@@ -79,7 +79,10 @@ export class JobsAdminController {
   @ApiResponse({ status: 401, description: 'No autenticado' })
   @ApiResponse({ status: 403, description: 'Sin permisos suficientes' })
   async getExecutions(@Query() filters: JobFilterDto) {
-    return this.jobsService.getExecutions(filters);
+    // With a message the ResponseInterceptor sends the list as `data` and
+    // the pagination beside it.
+    const result = await this.jobsService.getExecutions(filters);
+    return { ...result, message: 'Ejecuciones obtenidas exitosamente' };
   }
 
   @Get('executions/:id')

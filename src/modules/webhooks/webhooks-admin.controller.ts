@@ -74,7 +74,7 @@ export class WebhooksAdminController {
     return {
       message: 'Eventos de webhook obtenidos exitosamente',
       data: result.data,
-      meta: result.pagination,
+      pagination: result.pagination,
     };
   }
 
