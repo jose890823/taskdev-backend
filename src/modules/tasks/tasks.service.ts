@@ -930,7 +930,7 @@ export class TasksService {
       task.projectId,
       userId,
     );
-    if (!canDeleteTask(role)) {
+    if (!canDeleteTask(role, task.createdById === userId)) {
       throw new ForbiddenException(
         'No tienes permisos para eliminar tareas en este proyecto',
       );

@@ -35,14 +35,21 @@ describe('task permissions', () => {
   });
 
   it.each([
-    [OWNER, true],
-    [ADMIN, true],
-    [QA, false], // T-08: QA/PM never delete
-    [MEMBER, false],
-    [VIEWER, false],
-    [null, false],
-  ])('canDeleteTask(%p) = %p', (role, expected) => {
-    expect(canDeleteTask(role)).toBe(expected);
+    [OWNER, false, true],
+    [ADMIN, false, true],
+    [QA, false, false], // QA (and an organization manager) never delete others' tasks
+    [QA, true, true], // ...but delete the ones they created
+    [MEMBER, false, false],
+    [MEMBER, true, false],
+    [VIEWER, true, false],
+    [null, true, false],
+  ])('canDeleteTask(%p, creator=%p) = %p', (role, isCreator, expected) => {
+    expect(canDeleteTask(role, isCreator)).toBe(expected);
+  });
+
+  it('without the creator flag it keeps the owner/admin rule (requirements)', () => {
+    expect(canDeleteTask(QA)).toBe(false);
+    expect(canDeleteTask(ADMIN)).toBe(true);
   });
 
   it.each([

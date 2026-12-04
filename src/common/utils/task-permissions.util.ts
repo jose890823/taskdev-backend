@@ -31,8 +31,17 @@ export function canEditTask(
   return isCreator && role !== null && WRITE_ROLES.includes(role);
 }
 
-export function canDeleteTask(role: ProjectRole | null): boolean {
-  return role !== null && ADMIN_ROLES.includes(role);
+/**
+ * Owner and admin delete any task; QA (also an organization manager, who acts
+ * as QA) deletes only the tasks they created. Callers without a creator
+ * (requirements) keep the owner/admin rule.
+ */
+export function canDeleteTask(
+  role: ProjectRole | null,
+  isCreator = false,
+): boolean {
+  if (role !== null && ADMIN_ROLES.includes(role)) return true;
+  return isCreator && role === ProjectRole.QA;
 }
 
 export function canAssignTask(role: ProjectRole | null): boolean {

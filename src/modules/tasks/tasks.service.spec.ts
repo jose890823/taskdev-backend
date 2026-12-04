@@ -1237,6 +1237,26 @@ describe('TasksService', () => {
       expect(result).toEqual(task);
     });
 
+    it('QA deletes a project task they created', async () => {
+      const task = mockTask({ projectId: 'project-1', createdById: 'user-1' });
+      mockTaskRepository.findOne.mockResolvedValue(task);
+      mockProjectsService.getMemberRole.mockResolvedValue(ProjectRole.QA);
+
+      await expect(
+        service.verifyTaskDeleteAccess('task-1', 'user-1'),
+      ).resolves.toEqual(task);
+    });
+
+    it("QA never deletes someone else's task", async () => {
+      const task = mockTask({ projectId: 'project-1', createdById: 'user-2' });
+      mockTaskRepository.findOne.mockResolvedValue(task);
+      mockProjectsService.getMemberRole.mockResolvedValue(ProjectRole.QA);
+
+      await expect(
+        service.verifyTaskDeleteAccess('task-1', 'user-1'),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
     it('debe permitir al admin del proyecto eliminar', async () => {
       const task = mockTask({ projectId: 'project-1' });
       mockTaskRepository.findOne.mockResolvedValue(task);
