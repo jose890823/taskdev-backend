@@ -49,8 +49,13 @@ export const DEFAULT_API_KEY_SCOPES: readonly ApiKeyScope[] = ['tasks:read'];
 export const MAX_API_KEY_SCOPES = API_KEY_SCOPES.length;
 export const API_KEY_EXPIRATION_PRESETS = [30, 90, 180, 365] as const;
 
+/**
+ * Defaults for the active-key limits. Super admins can override the three
+ * `maxActive*` values from the admin (table `api_key_limit_settings`); the rate
+ * limits below stay fixed in code.
+ */
 export const API_KEY_LIMITS = {
-  maxActivePerUser: 10,
+  maxActivePerUser: 100,
   maxActivePerUserProject: 3,
   maxActivePerProject: 50,
   requestsPerMinutePerKey: 60,
@@ -58,3 +63,13 @@ export const API_KEY_LIMITS = {
   requestsPerMinutePerProject: 1000,
   requestsPerTenSecondsPerKey: 10,
 } as const;
+
+export type ApiKeyActiveLimitName =
+  | 'maxActivePerUser'
+  | 'maxActivePerUserProject'
+  | 'maxActivePerProject';
+
+export type ApiKeyActiveLimits = Record<ApiKeyActiveLimitName, number>;
+
+/** Allowed range for each editable active-key limit. */
+export const API_KEY_ACTIVE_LIMIT_RANGE = { min: 1, max: 1000 } as const;
